@@ -157,8 +157,17 @@ o guia oficial — quando as duas falarem do mesmo assunto, esta prevalece por s
   de saída **consistente**. Se `$a = format_string($x)` e `$b = $y` cru convivem no mesmo
   `if`/`else` e ambas vão para template, `$b` é suspeita — reporte.
 - **L2-FN-1** — `unserialize_object()` no lugar de `unserialize()`.
-- **L2-FN-2** — Segredo em settings usa `admin_setting_configpasswordunmask`, nunca
-  `admin_setting_configtext`.
+- **L2-FN-2** — Todo segredo guardado pelo plugin (chave de API, token de acesso, senha, client
+  secret) fica criptografado. Nunca `admin_setting_configtext`. Segredo **novo** do site usa setting
+  criptografada (subclasse de `admin_setting_encryptedpassword` que também mascara o `config_log`;
+  referência: `local_aihub`, `classes/admin/setting_secret.php`). Segredo por usuário, em
+  `user_preferences` ou em tabela do plugin, é cifrado com `\core\encryption`. Também reportar:
+  cifrar/decifrar sem conferir se o arquivo da chave do site já existe, num caminho que roda pela
+  linha de comando (como `root`, cria a chave com dono errado e o site deixa de ler); valor que não
+  decifra sendo enviado adiante; exportação de privacidade que devolve o segredo em vez de dizer
+  que ele existe. `admin_setting_configpasswordunmask` em código já publicado é **sugestão**
+  (`finding_type: suggestion`), não violação: deixa o valor em texto puro no banco, em dumps e em
+  presets de administração, mas reprovar plugin publicado por isso retroativamente geraria ruído.
 - **L2-FN-3** — Proibidos: `eval()`, `preg_replace()` com `/e`, crase para shell, `goto`.
 - **L2-DEL-1** — Toda tabela chaveada por ID de instância do próprio plugin é apagada no hook
   correspondente (`instance_delete()` para blocos, `<mod>_delete_instance()` para atividades).
