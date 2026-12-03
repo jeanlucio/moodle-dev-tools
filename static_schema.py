@@ -303,7 +303,11 @@ def delete_cleanup(plugin_dir, accepted=None):
     component = re.search(r"\$plugin->component\s*=\s*'(\w+)'", read(plugin_dir / 'version.php'))
     plugintype = component.group(1).split('_')[0] if component else ''
     events = read(plugin_dir / 'db' / 'events.php')
-    has_observer = 'course_deleted' in events
+    # Any signal of a course going away: course_deleted; course_content_deleted, which
+    # delete_course() fires too and a restore deleting the course contents fires alone (the one
+    # that covers both); or the before_course_deleted hook (Moodle 4.4+).
+    has_observer = (re.search(r'\bcourse_(?:content_)?deleted\b', events) is not None
+                    or 'before_course_deleted' in read(plugin_dir / 'db' / 'hooks.php'))
     foreign = install_foreign(plugin_dir)
     violations = []
     for table, columns in tables.items():
@@ -476,16 +480,18 @@ SPECS = {
     ('delete_cleanup', 'no_course_observer'): {
         'sweep_pattern': (
             'Rode `moodle-static-checks <tipo/nome> --check delete_cleanup`: ele já lista todas as tabelas chaveadas por curso sem observer.'),
-        'title': 'Tabela chaveada por curso sem observer de course_deleted',
+        'title': 'Tabela chaveada por curso sem limpeza na exclusão do curso',
         'finding_type': 'code_quality', 'severity': 'low', 'category': 'robustness',
         'rule_id': 'L2-DEL-2',
         'description': 'O Moodle não faz cascata de tabelas de plugin ao apagar um curso, e o '
                        'KEY TYPE="foreign" do install.xml é só documentação. Sem observer de '
-                       '\\core\\event\\course_deleted, as linhas do curso apagado ficam órfãs.',
-        'recommendation': 'Registrar um observer de \\core\\event\\course_deleted em '
-                          'db/events.php que apague a tabela (ou chame o '
-                          'delete_data_for_all_users_in_context() do Privacy Provider). Tabela '
-                          'puramente de log pode ir para accepted.json com o motivo.',
+                       '\\core\\event\\course_deleted (ou course_content_deleted, ou o hook '
+                       'before_course_deleted), as linhas do curso apagado ficam órfãs.',
+        'recommendation': 'Registrar em db/events.php um observer de '
+                          '\\core\\event\\course_content_deleted, que dispara ao apagar o curso e '
+                          'também na restauração que apaga o conteúdo, e que apague a tabela pelo '
+                          'courseid (ou chame o delete_data_for_all_users_in_context() do Privacy '
+                          'Provider). Tabela puramente de log pode ir para accepted.json com o motivo.',
     },
     ('reset_userdata', None): {
         'sweep_pattern': (

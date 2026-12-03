@@ -235,6 +235,29 @@ class DeleteCleanupTest(unittest.TestCase):
         with tmp:
             self.assertEqual(set(), self.found(root))
 
+    def test_course_content_deleted_or_the_hook_also_cleans_a_course_keyed_table(self):
+        install = INSTALL.replace('NAME="demoid"', 'NAME="courseid"')
+        base = {'db/install.xml': install,
+                'version.php': "<?php\n$plugin->component = 'local_demo';\n",
+                'classes/cleanup.php': "<?php\n$DB->delete_records('demo', ['id' => 1]);\n"
+                                       "$DB->delete_records('demo_items', ['id' => 1]);\n"}
+        for rel, source in (
+                ('db/events.php', "<?php\n$observers = [['eventname' => '\\core\\event\\course_content_deleted']];\n"),
+                ('db/hooks.php', "<?php\n$callbacks = [['hook' => \\core_course\\hook\\before_course_deleted::class]];\n")):
+            tmp, root = make_plugin(dict(base, **{rel: source}))
+            with tmp:
+                self.assertEqual(set(), self.found(root), rel)
+
+    def test_a_course_module_deleted_observer_is_not_a_course_cleanup(self):
+        install = INSTALL.replace('NAME="demoid"', 'NAME="courseid"')
+        tmp, root = make_plugin({
+            'db/install.xml': install, 'version.php': "<?php\n$plugin->component = 'local_demo';\n",
+            'classes/cleanup.php': "<?php\n$DB->delete_records('demo', ['id' => 1]);\n"
+                                   "$DB->delete_records('demo_items', ['id' => 1]);\n",
+            'db/events.php': "<?php\n$observers = [['eventname' => '\\core\\event\\course_module_deleted']];\n"})
+        with tmp:
+            self.assertIn(('demo_items', 'no_course_observer'), self.found(root))
+
     def test_a_site_wide_table_without_an_owner_needs_no_cleanup(self):
         install = INSTALL.replace('<FIELD NAME="demoid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>',
                                   '<FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>')

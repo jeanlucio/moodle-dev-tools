@@ -180,16 +180,21 @@ o guia oficial — quando as duas falarem do mesmo assunto, esta prevalece por s
   **uma** atividade. Ao apagar um curso, `remove_course_contents()` apaga `course_modules` direto,
   **sem** disparar `course_module_deleted` (ver "Padrões do core"). Um comentário do plugin que
   diz o contrário ("o core já dispara o evento por módulo") é afirmação a conferir, não
-  mitigação. Formas certas: callback do hook `\core_course\hook\before_course_deleted` (existe
-  desde o 4.5.0; roda antes de os módulos sumirem) apagando só as linhas do curso, via subconsulta
-  em `course_modules WHERE course = :courseid`. Sem limpeza nenhuma: `compliance`/`privacy_api`
-  ou `code_quality`/`robustness`, `low` (linhas órfãs com dado pessoal). Limpeza por purge do
+  mitigação. `remove_course_contents()` também roda na restauração com "Excluir o conteúdo do
+  curso atual" (`restore_dbops::delete_course_content()`), que não despacha hook nenhum. Forma
+  certa: gravar `courseid` na tabela e observar `\core\event\course_content_deleted`, o único
+  sinal comum aos dois caminhos (dispara no fim, quando os módulos já sumiram, por isso o
+  `courseid` gravado), apagando pelo índice. O hook `\core_course\hook\before_course_deleted`
+  (desde o 4.5.0) cobre só a exclusão do curso, não a restauração: ainda é achado (`low`), e o
+  docblock que admite a lacuna não o refuta. Sem limpeza nenhuma: `compliance`/`privacy_api`
+  ou `code_quality`/`robustness`, `low` (linhas órfãs com dado pessoal, fora do alcance da
+  Privacy API, cujo `get_contexts_for_userid()` faz JOIN com o contexto do módulo apagado). Limpeza por purge do
   site inteiro (`cmid NOT IN (SELECT id FROM {course_modules})`) dentro do observer de
   `course_deleted`: funciona, mas varre a tabela toda a cada curso apagado (e uma vez por curso
   numa exclusão de categoria) → `best_practice`/`performance`, `low`. O mesmo purge num passo de
   upgrade, uma vez só, é aceitável. *(Caso de referência: `local_resourcestats` 2026-12-03,
   achado do MDL Shield; a ferramenta tinha listado o purge como ponto forte, repetindo o docblock
-  errado do observer.)*
+  errado do observer. Na rodada seguinte, a lacuna da restauração com o hook.)*
 - **L2-BAK-1** — Toda coluna do `install.xml` espelhada no `backup_nested_element(...)`
   correspondente; toda FK remapeada no restore via `get_mappingid()`.
 - **L2-PRIV-1** — Coluna nova em tabela já declarada em `add_database_table()` precisa de
@@ -415,7 +420,9 @@ Verificado em 2026-12-03 contra 4.5, 5.1 e 5.3:
 - **Exclusão de curso:** `delete_course()` despacha `\core_course\hook\before_course_deleted`
   (existe desde o 4.5.0), depois chama `remove_course_contents()`, que apaga as linhas de
   `course_modules` com `delete_records()` direto — **não** chama `course_delete_module()` nem
-  dispara `\core\event\course_module_deleted` — e por último dispara `course_deleted`.
+  dispara `\core\event\course_module_deleted` —, dispara `course_content_deleted` no fim dela e
+  por último dispara `course_deleted`. A restauração com "Excluir o conteúdo do curso atual"
+  chama `remove_course_contents()` sem hook: só `course_content_deleted` dispara.
 - **Capabilities de relatório só de leitura do core** (`report/log:view`,
   `report/outline:view`, `report/participation:view`, `report/progress:view`,
   `report/completion:view`): arquétipos `teacher`, `editingteacher` e `manager`. O professor sem
