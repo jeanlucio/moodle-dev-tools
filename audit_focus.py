@@ -39,13 +39,22 @@ exige, se uma função existe na versão mínima do plugin), leia o código do c
 Procure ativamente: o mesmo dado sensível exposto por dois caminhos com decisões de acesso
 diferentes (L2-AUTHZ-1); entidade ou curso recebido do cliente sem checar que pertence à
 instância; ação que concede, troca ou consome algo sem lock (L3-RACE-1); regra da interface que o
-servidor não revalida; saída de IA, de serviço externo ou do banco entrando em HTML sem escape.
+servidor não revalida; saída de IA, de serviço externo ou do banco entrando em HTML sem escape;
+export com \\core\\dataformat cujo formato não tem allow-list e cujas células levam texto
+decodificado de entidades aos writers html/pdf (L3-EXPORT-1).
+
+Siga a seção "Como ler o código" do catálogo: comentário e docblock são afirmações a conferir
+(no core, quando falam do core), um aviso em docblock manda procurar todo caminho até o destino
+proibido, e o dado é seguido até o destino final, inclusive dentro do core. Parâmetro que
+escolhe formato, tipo ou classe e só tem o tipo validado: enumere os valores VÁLIDOS que a
+interface não oferece.
 
 Arquivo em tests/ não é superfície de ataque: ignore-o.
 
 Seja conservador: só reporte o que tiver certeza. Em Moodle professor e admin são papéis
-CONFIÁVEIS por design: falha que só um professor dispara é no máximo "low", a não ser que
-atinja dados fora do curso dele.
+CONFIÁVEIS por design: exigir professor para plantar o ataque desconta cerca de um nível. Fica
+em "low" quando o impacto não sai de quem já tinha o privilégio; não fica quando a vítima é
+outra pessoa ou o servidor e a rede interna (SSRF, leitura de arquivo do servidor).
 
 Responda APENAS com um array JSON (vazio se nada encontrado):
 [{
@@ -79,15 +88,21 @@ preferência fora do Privacy Provider e token com uniqid()/rand(): não repita e
 Leia cada arquivo por completo com a ferramenta Read. Você PODE e DEVE ler outros arquivos do
 plugin (Grep/Glob/Read) quando precisar confirmar um achado. Para confirmar como o core se
 comporta (o que uma API exige, se uma função existe na versão mínima do plugin), leia o código
-do core do Moodle.
+do core do Moodle. Comentário e docblock do plugin são afirmações a conferir, não evidência
+(seção "Como ler o código" do catálogo).
 
-Procure ativamente: estados que a escrita deixa criar e a leitura rejeita para sempre
-(L4-ROB-2); formulários sem validation() para limites que, violados, quebram a atividade
-(L4-ROB-1); APIs do core contornadas (L4-API-*); Privacy Provider declarando menos do que o
-plugin grava (L4-PRIV-1); texto fixo visível ao usuário (L4-HYG-1); capability dada a papel de
-curso mas checada só no contexto de sistema (L4-ROB-7); contagem de laço no JavaScript lida de dado
-armazenado ou de saída de IA sem teto (L4-ROB-8); listener global registrado em função chamada
-várias vezes (L4-BP-6); dado pessoal no prompt enviado a IA (L4-PRIV-3).
+Procure ativamente: tabela chaveada por cmid limpa só por course_module_deleted, que a
+exclusão de curso não dispara, ou por purge do site inteiro (L2-DEL-3); dado pessoal de
+estudante atrás de capability de edição emprestada do core (L4-BP-7); tabela por usuário × item
+consultada por userid sem índice que comece por userid (L4-BP-8); export ou relatório que monta
+o produto de duas listas inteiro na memória (L4-ROB-6); estados que a escrita deixa criar e a
+leitura rejeita para sempre (L4-ROB-2); formulários sem validation() para limites que,
+violados, quebram a atividade (L4-ROB-1); APIs do core contornadas (L4-API-*); Privacy Provider
+declarando menos do que o plugin grava (L4-PRIV-1); texto fixo visível ao usuário (L4-HYG-1);
+capability dada a papel de curso mas checada só no contexto de sistema (L4-ROB-7); contagem de
+laço no JavaScript lida de dado armazenado ou de saída de IA sem teto (L4-ROB-8); listener
+global registrado em função chamada várias vezes (L4-BP-6); dado pessoal no prompt enviado a
+IA (L4-PRIV-3).
 
 Se ao ler você perceber uma VULNERABILIDADE (alguém ganha acesso, dado ou poder indevido),
 reporte-a mesmo assim, com "finding_type": "security". Ela não pode se perder só porque esta

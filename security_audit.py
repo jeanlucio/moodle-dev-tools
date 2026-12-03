@@ -86,7 +86,11 @@ GITIGNORE_COMMENT = '# AI assistant session/workspace directories, not part of t
 #     sheet, URL validators executed in Phase A.
 # v9: L4-ROB-8 (JS loop bound from stored data), L4-BP-6 (global listener leak), L4-PRIV-3 (PII in
 #     the AI prompt); L4-HYG-1 now names provider labels and catch fallbacks.
-PROMPT_VERSION = '9'
+# v10: "Como ler o código" (comments are claims, follow data into core, valid values of a selector
+#     parameter, "core does the same" needs the same data, reframe instead of refuting); teacher
+#     discount no longer caps at low when the server is the victim; L3-EXPORT-1, L2-DEL-3,
+#     L4-BP-7, L4-BP-8, L4-ROB-6 widened. Gaps found comparing local_resourcestats with MDL Shield.
+PROMPT_VERSION = '10'
 
 CLAUDE_TIMEOUT = 900
 
@@ -423,9 +427,22 @@ plugin (Grep/Glob/Read) quando precisar confirmar um achado — seguir a cadeia 
 que separa achado real de suposição. Para confirmar como o core se comporta (o que uma API
 exige, se uma função existe na versão mínima do plugin), leia o código do core do Moodle.
 
+Siga a seção "Como ler o código" do catálogo: comentário e docblock são afirmações a conferir
+(no core, quando falam do core), um aviso em docblock ("não é seguro para HTML") manda procurar
+todo caminho até o destino proibido, e o dado é seguido até o destino final, inclusive dentro
+do core. Parâmetro que escolhe formato, tipo ou classe e só tem o tipo validado: enumere os
+valores VÁLIDOS que a interface não oferece.
+
 Procure ativamente, além das regras de segurança:
 - o mesmo dado sensível exposto por dois caminhos com decisões de acesso diferentes
   (L2-AUTHZ-1);
+- export com \\core\\dataformat: formato sem allow-list e célula com texto decodificado de
+  entidades chegando aos writers html/pdf (L3-EXPORT-1);
+- tabela chaveada por cmid limpa só por course_module_deleted, que a exclusão de curso não
+  dispara, ou por purge do site inteiro (L2-DEL-3);
+- dado pessoal de estudante atrás de capability de edição emprestada do core (L4-BP-7); tabela
+  por usuário × item consultada por userid sem índice que comece por userid (L4-BP-8); export
+  ou relatório que monta o produto de duas listas inteiro na memória (L4-ROB-6);
 - estados que a escrita deixa criar e a leitura rejeita para sempre (L4-ROB-2);
 - formulários sem validation() para limites que, violados, quebram a atividade (L4-ROB-1);
 - APIs do core contornadas (L4-API-*), Privacy Provider declarando menos do que o plugin
@@ -545,11 +562,23 @@ VERIFY_REVISION = 'sweep2-ptbr'
 
 VERIFY_PROMPT = """Verifique se este achado de segurança em um plugin Moodle é REAL e EXPLORÁVEL.
 
-Leia o código citado e o que for necessário ao redor. Seja cético: a maioria dos candidatos
-não sobrevive a uma leitura cuidadosa.
+Leia o código citado e o que for necessário ao redor. Quando a exploração depender do que o
+core faz com o valor (writer de export, renderer, biblioteca de PDF, cliente HTTP, o que uma
+API confere ou não), leia o código do core do Moodle: não decida pelo nome da função nem por um
+comentário do plugin. Seja cético: a maioria dos candidatos não sobrevive a uma leitura
+cuidadosa. Mas aplique a seção "Como ler o código" do catálogo antes de refutar:
+- teste as variantes da hipótese, não só a que veio escrita. Parâmetro validado só pelo tipo:
+  experimente os valores VÁLIDOS que a interface não oferece, não só o inválido que dá erro;
+- "o core faz igual" só refuta se o core passa por ali um dado equivalente (mesma origem, mesmo
+  escape);
+- se a regra, a severidade ou o cenário do candidato estão errados mas o defeito existe no
+  mesmo trecho, confirme com o enquadramento corrigido em vez de refutar.
 
-Lembre que em Moodle professor e admin são papéis CONFIÁVEIS por design. Falha que só um
-professor dispara é no máximo "low", a não ser que atinja dados fora do curso dele.
+Lembre que em Moodle professor e admin são papéis CONFIÁVEIS por design: exigir professor para
+plantar o ataque desconta cerca de um nível da severidade. Fica em "low" quando o impacto não
+sai de quem já tinha o privilégio. Não fica em "low" quando a vítima é outra pessoa (o payload
+roda na sessão de um estudante ou de um manager) ou o próprio servidor e a rede interna (SSRF,
+leitura de arquivo do servidor).
 
 Arquivo em tests/ não é superfície de ataque: o teste não roda em produção. Refute um achado
 de segurança num arquivo de tests/, a não ser que o código de produção carregue esse arquivo
@@ -586,7 +615,9 @@ $plugin->requires), o código do core do Moodle. Seja cético: refute quando
 - o código já trata o caso em outro lugar (validação no servidor, wrapper que aplica a regra,
   guarda em outra camada);
 - o padrão é o recomendado pelo próprio core ou pelo template oficial, ou não existe API do
-  core para fazer aquilo;
+  core para fazer aquilo (mas "o core faz igual" só vale se o core aplica o padrão ao mesmo
+  tipo de dado; e um comentário do plugin dizendo o que o core faz não prova nada: confira no
+  core);
 - o "defeito" depende de uma situação que o plugin não deixa acontecer;
 - o arquivo está em tests/ e a regra citada não está entre as que valem para testes (lista
   "Quais regras valem dentro de tests/" do catálogo).
@@ -1547,7 +1578,11 @@ instância, sesskey, locks, validação de URL, allow-list em ORDER BY, privacy 
 backup/restore, testes...). Se não verificou, não liste. Não liste como ponto forte uma
 defesa que o catálogo diz ser insuficiente sozinha: validação de URL só conta se o destino
 validado for o contatado (L3-SSRF-1 — sem redirect, IP fixado, falha fechada), e a existência
-de um teste não prova que a defesa está certa.
+de um teste não prova que a defesa está certa. Um comentário ou docblock do plugin não é
+verificação: se o ponto forte depende do que o core faz ("o core já dispara o evento", "o core
+escapa"), confira no código do core antes de listar. Não cite um helper como defesa de saída
+quando o próprio docblock dele restringe os destinos ("não é seguro para HTML") sem ter
+conferido todo destino a que o retorno chega (exports com \\core\\dataformat incluídos).
 
 Dados da auditoria:
 """

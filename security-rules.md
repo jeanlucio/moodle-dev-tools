@@ -175,6 +175,21 @@ o guia oficial — quando as duas falarem do mesmo assunto, esta prevalece por s
 - **L2-DEL-2** — Toda tabela chaveada por `courseid` precisa de observer de
   `\core\event\course_deleted`. O `KEY TYPE="foreign"` do `install.xml` é documentação, não
   constraint. Exceção: tabela puramente de log/auditoria.
+- **L2-DEL-3** — Tabela chaveada por `cmid` (comum em `local_*` e `block_*` que acompanham
+  atividades alheias): o observer de `\core\event\course_module_deleted` cobre só a exclusão de
+  **uma** atividade. Ao apagar um curso, `remove_course_contents()` apaga `course_modules` direto,
+  **sem** disparar `course_module_deleted` (ver "Padrões do core"). Um comentário do plugin que
+  diz o contrário ("o core já dispara o evento por módulo") é afirmação a conferir, não
+  mitigação. Formas certas: callback do hook `\core_course\hook\before_course_deleted` (existe
+  desde o 4.5.0; roda antes de os módulos sumirem) apagando só as linhas do curso, via subconsulta
+  em `course_modules WHERE course = :courseid`. Sem limpeza nenhuma: `compliance`/`privacy_api`
+  ou `code_quality`/`robustness`, `low` (linhas órfãs com dado pessoal). Limpeza por purge do
+  site inteiro (`cmid NOT IN (SELECT id FROM {course_modules})`) dentro do observer de
+  `course_deleted`: funciona, mas varre a tabela toda a cada curso apagado (e uma vez por curso
+  numa exclusão de categoria) → `best_practice`/`performance`, `low`. O mesmo purge num passo de
+  upgrade, uma vez só, é aceitável. *(Caso de referência: `local_resourcestats` 2026-12-03,
+  achado do MDL Shield; a ferramenta tinha listado o purge como ponto forte, repetindo o docblock
+  errado do observer.)*
 - **L2-BAK-1** — Toda coluna do `install.xml` espelhada no `backup_nested_element(...)`
   correspondente; toda FK remapeada no restore via `get_mappingid()`.
 - **L2-PRIV-1** — Coluna nova em tabela já declarada em `add_database_table()` precisa de
@@ -265,6 +280,32 @@ Não nomeadas pelas camadas acima, mas reais nestes plugins (o relatório públi
   *(Caso de referência: `local_aihub` 2026-10-09 — validação prévia com DNS, mas redirect
   seguido, sem IP fixado e falha aberta em DNS vazio; o relatório da ferramenta a listou como
   ponto forte.)*
+- **L3-EXPORT-1** — Download com `\core\dataformat::download_data()` (ou `\core\dataformat`
+  em geral). O formato vem de um parâmetro, e `PARAM_ALPHA`/`PARAM_ALPHANUMEXT` só validam o
+  **tipo**: qualquer writer habilitado no site é aceito, não só os que a interface oferece. Os
+  writers `html` e `pdf` declaram `supports_html()` e escrevem a célula **crua**
+  (`html_writer::tag('td', $cell)` e `TCPDF::writeHTMLCell()`); o core só troca imagens de
+  `pluginfile.php`. Então confira o que entra nas células:
+  - célula vinda de `format_string()` (HTML já escapado), `s()`, número ou data: seguro;
+  - célula com texto **decodificado** — `html_entity_decode()`, `strip_tags()` seguido de decode,
+    helper do tipo `plain_string()`/`text::plain()` (certo para CSV, Excel e `{{ }}` do Mustache)
+    — vira markup vivo: um nome gravado como `&lt;img src=...&gt;` (o `PARAM_TEXT` do formulário
+    preserva as entidades) sai como `<img src=...>`. No `pdf`, o TCPDF busca o `src` **pelo
+    servidor** com `curl_init()` cru, fora do `curl_security_helper` (SSRF cego que ignora
+    `curlsecurityblockedhosts`/`curlsecurityallowedport`, repetido por linha do export). No
+    `html`, o arquivo baixado leva script.
+  Correção: allow-list dos formatos que a interface oferece (`in_array($format, ['csv',
+  'excel'], true)`) ou o callback de `download_data()` escapando quando `$supportshtml` for
+  verdadeiro (`fn($row, $supportshtml) => $supportshtml ? array_map('s', $row) : $row`).
+  Severidade: o SSRF atinge o servidor e a rede interna, ou seja, fora do curso de quem planta;
+  com professor plantando e disparando → `security`/`unauthorised_access`, **`medium`**. Só o
+  `html` (sem `pdf` habilitado) → `low`. Formato sem allow-list mas com toda célula escapada →
+  `code_quality`/`input_validation`, `info`. "O core faz igual" não refuta: `report_progress` e
+  `user_bulk_download.php` também não têm allow-list, mas mandam ao writer texto escapado ou que
+  não passou por decode. *(Caso de referência: `local_resourcestats` 2026-12-03, achado do MDL
+  Shield. A rodada de 2026-09-10 tinha achado o parâmetro sem allow-list e a verificação o
+  descartou, porque testou só um formato inválido — que gera erro — e não um válido que a
+  interface não oferece.)*
 - **L3-TLS-1** — Requisição feita com `\curl` do core que leva credencial (`Authorization`,
   `Bearer`, `x-api-key`/`x-goog-api-key`, token na URL ou no corpo) precisa ligar
   `CURLOPT_SSL_VERIFYPEER => 1`. O `\curl::resetopt()` deixa a verificação da cadeia
@@ -357,6 +398,28 @@ código (`lib/filelib.php`, `lib/classes/files/curl_security_helper.php`,
 - **Rate limit do `core_ai`:** por provider, por usuário e global por hora, **desligado** por
   padrão, checado em `process_base` — vale para qualquer consumidor do Manager, não para
   chamadas que não passam pelo `core_ai`.
+
+Verificado em 2026-12-03 contra 4.5, 5.1 e 5.3:
+
+- **`\core\dataformat`:** `download_data()` aceita qualquer writer habilitado (instalação padrão:
+  `csv`, `excel`, `html`, `json`, `ods`, `pdf`), aceita qualquer `iterable` como linhas (um
+  generator evita montar tudo na memória) e chama `core_php_time_limit::raise()`, que tira o
+  limite de tempo. `html` e `pdf` têm `supports_html() = true` e escrevem a célula sem escapar;
+  `format_record()` só troca imagens de `pluginfile.php`. O callback opcional recebe
+  `($row, $supportshtml)` justamente para o plugin escapar.
+- **TCPDF (`lib/tcpdf`):** `<img src="http...">` dentro de `writeHTMLCell()` passa por
+  `TCPDF_STATIC::url_exists()`, que usa `curl_init()` cru: segue redirect, timeout de 5 s para
+  conectar e 30 s no total, user-agent `tcpdf`. O `lib/pdflib.php` não define `K_CURLOPTS`,
+  então nenhuma proteção do Moodle (`curl_security_helper`, proxy) se aplica. O writer `pdf`
+  renderiza cada célula duas vezes (uma num clone para medir a altura).
+- **Exclusão de curso:** `delete_course()` despacha `\core_course\hook\before_course_deleted`
+  (existe desde o 4.5.0), depois chama `remove_course_contents()`, que apaga as linhas de
+  `course_modules` com `delete_records()` direto — **não** chama `course_delete_module()` nem
+  dispara `\core\event\course_module_deleted` — e por último dispara `course_deleted`.
+- **Capabilities de relatório só de leitura do core** (`report/log:view`,
+  `report/outline:view`, `report/participation:view`, `report/progress:view`,
+  `report/completion:view`): arquétipos `teacher`, `editingteacher` e `manager`. O professor sem
+  edição vê relatórios de atividade por padrão.
 
 ### Validadores de URL são executados, não só lidos
 
@@ -465,8 +528,13 @@ do que separa um A de um A+.
 - **L4-ROB-6** — Conjunto de resultados sem limite carregado inteiro na memória
   (`get_records()`/`get_records_sql()` sobre tabela que cresce com o site, numa tarefa
   agendada, relatório ou web service) quando `get_recordset()` ou paginação resolveriam.
-  `best_practice`/`performance`, `low`. *(Casos de referência: `logstore_xapi`,
-  `local_profilefield_autofill`.)*
+  Inclui o array montado em PHP antes de um download: um export que cruza estudantes ×
+  atividades (ou qualquer produto de duas listas que crescem) e só depois chama
+  `download_data()`, quando esta aceita um generator. `best_practice`/`performance`, `low`.
+  Ao achar um, aplique a regra a **todo** caminho com a mesma forma (export, badges, página de
+  relatório, tarefa), não só ao primeiro. *(Casos de referência: `logstore_xapi`,
+  `local_profilefield_autofill`, `local_resourcestats` 2026-12-03 — a rodada de 02/12 aplicou a
+  regra aos badges e não ao export do curso.)*
 - **L4-ROB-7** — Capability concedida em `db/access.php` a um papel que o usuário recebe **ao
   se matricular** num curso (`editingteacher`, `teacher`, `student`) mas verificada só contra
   `context_system::instance()` (ou contexto de usuário). O papel de curso não tem efeito ali:
@@ -636,6 +704,31 @@ do que separa um A de um A+.
   (`data-*`) que impede registrar de novo. `best_practice`/`performance`, `low`; `info` quando a
   função roda uma vez por página. *(Casos de referência: `tiny_studiolms` 2026-11-15, `resize`
   em `frontend.js`.)*
+- **L4-BP-7** — Dado pessoal de estudante (acessos, datas, notas, nomes de quem fez o quê)
+  mostrado ou exportado atrás de uma capability **de edição emprestada do core**
+  (`moodle/course:manageactivities`, `moodle/course:update`) em vez de uma capability própria
+  de leitura em `db/access.php` com `RISK_PERSONAL`. Não é acesso indevido — a checagem existe e
+  está no contexto certo —, é perda de controle do admin: não dá para dar o relatório ao
+  professor sem edição, nem tirá-lo do professor editor, sem mexer em quem edita o curso. Se a
+  mesma capability decide também outra coisa (quem fica fora da contagem, quem vê o botão de
+  edição), as duas decisões ficam amarradas. Correção: `<tipo>/<nome>:view`, `captype` `read`,
+  arquétipos iguais aos relatórios de leitura do core (`teacher`, `editingteacher`, `manager`,
+  ver "Padrões do core") e, para não mudar quem já via em sites existentes,
+  `clonepermissionsfrom` da capability usada antes. `best_practice`/`capability_definition`,
+  `low`. Não reporte quando o plugin só mostra dado agregado sem identificar estudante.
+  *(Caso de referência: `local_resourcestats` 2026-12-03, achado do MDL Shield.)*
+- **L4-BP-8** — Tabela que cresce por usuário × item (uma linha por estudante por atividade,
+  tentativa, acesso) consultada pelo `userid` sozinho — em geral pelo Privacy Provider
+  (`get_contexts_for_userid()`, `export_user_data()`, `delete_data_for_user()`), que roda nos
+  pedidos de privacidade e nas exclusões automáticas do `tool_dataprivacy` — sem índice que
+  **comece** por `userid`. Uma chave única `(cmid, userid)` não serve: só ajuda consulta que
+  começa por `cmid`. Correção: `KEY TYPE="foreign"` de `userid` para `user` (a chave estrangeira
+  cria o índice), com passo de upgrade `$dbman->add_key()`. Não recomende chave estrangeira numa
+  coluna que já é a primeira de outra chave (ex.: `cmid` com `UNIQUE (cmid, userid)`): vira
+  índice redundante. Aponte também coluna `NOTNULL="false"` cujo comentário descreve um uso que
+  o código não faz mais (ex.: "NULL quando o usuário pede exclusão", com o provider apagando a
+  linha). `best_practice`/`performance`, `low`. *(Caso de referência: `local_resourcestats`
+  2026-12-03, achado do MDL Shield.)*
 
 **Testes (só quando a auditoria roda com `--with-tests`)**
 
@@ -685,6 +778,37 @@ Behat, fixtures), confira esta lista:
 
 ---
 
+## Como ler o código
+
+Valem para a varredura, para a verificação e para os pontos fortes. Cada uma vem de um achado
+real que esta ferramenta deixou passar (`local_resourcestats`, 2026-12-03, comparado com o MDL
+Shield).
+
+- **Comentário e docblock são afirmações, não evidência.** O comentário diz o que o autor
+  *acreditava*. Quando ele afirma como o core se comporta ("apagar o curso já dispara o evento
+  por módulo", "o core escapa isso", "essa API confere a capability"), confira no código do
+  core antes de usar a afirmação como mitigação ou como ponto forte. Afirmação que não bate com
+  o core é sinal de defeito logo ali.
+- **Aviso em docblock é pista para seguir.** Um helper que avisa "o resultado NÃO é seguro para
+  HTML", "não passe para X", "só para CSV" diz exatamente onde procurar: liste todo caminho que
+  leva o retorno dele até um destino e confira se algum é o proibido. Nunca cite esse helper
+  como defesa de saída sem ter feito isso.
+- **Siga o dado até o destino final, inclusive dentro do core.** O defeito pode estar no que o
+  core faz com o valor depois que ele sai do plugin: writer de export (`L3-EXPORT-1`), renderer,
+  biblioteca de PDF, cliente HTTP. "Passou para uma API do core" só encerra a análise quando
+  você sabe o que essa API faz com o valor.
+- **Parâmetro que escolhe uma implementação** (formato, tipo, plugin, classe, ação) e é
+  validado só pelo tipo (`PARAM_ALPHA`, `PARAM_ALPHANUMEXT`, `PARAM_PLUGIN`): enumere os valores
+  **válidos** que o site aceita, não só os inválidos. O risco quase nunca é o valor que dá erro;
+  é o valor válido que a interface não oferece e que o código nunca previu.
+- **"O core faz igual" só refuta com o mesmo dado.** Mostrar que um arquivo do core usa o mesmo
+  padrão não basta: confira se o core passa pelo mesmo caminho um dado equivalente (mesma
+  origem, mesmo escape). O padrão pode ser seguro no core e perigoso no plugin porque o plugin
+  entrega um valor diferente.
+- **Refutar o enquadramento não é refutar o defeito.** Se o candidato chegou com a regra, a
+  severidade ou o cenário errados, mas a leitura confirma um defeito no mesmo trecho,
+  reenquadre (outra regra, outro tipo, outro cenário) em vez de descartar.
+
 ## Como reportar
 
 - **Seja conservador.** Reporte só quando tiver certeza — da exploitabilidade, para
@@ -706,6 +830,11 @@ Behat, fixtures), confira esta lista:
     "professor é confiável" significa confiável para não ser malicioso, o que jamais dispensa
     o plugin de limpar na saída. Se um manager ou admin também puder abrir a página, há
     escalada de privilégio e a severidade sobe, não desce.
+  - O servidor e a rede interna também são vítimas fora do curso. Requisição de saída que o
+    professor faz o servidor disparar contornando `curlsecurityblockedhosts` (SSRF), leitura
+    de arquivo do servidor, trabalho que prende um processo web por minutos: o desconto de um
+    nível vale, o teto em `low` não. Referência: SSRF cego plantado e disparado por professor
+    editor → **`medium`** (`L3-EXPORT-1`).
   - Rebaixe para `low` apenas quando o impacto ficar contido em quem já tinha o privilégio
     (o próprio autor), ou quando faltar caminho de execução comprovado.
   - Referência de calibragem: descrição de item entregue crua ao DOM e injetada como HTML
