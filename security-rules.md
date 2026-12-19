@@ -197,6 +197,17 @@ o guia oficial — quando as duas falarem do mesmo assunto, esta prevalece por s
   errado do observer. Na rodada seguinte, a lacuna da restauração com o hook.)*
 - **L2-BAK-1** — Toda coluna do `install.xml` espelhada no `backup_nested_element(...)`
   correspondente; toda FK remapeada no restore via `get_mappingid()`.
+  - **Eventos (`get_objectid_mapping()`/`get_other_mapping()`): conferir antes se o log do evento
+    entra no backup.** O backup de curso só leva os logs do contexto do curso
+    (`backup_course_task`) e de cada atividade (`backup_activity_task`); o `logstore_standard`
+    escolhe as linhas por `contextid` exato. O `backup_block_task` não tem passo de logs, e eventos
+    de contexto de sistema ou de usuário também ficam de fora. Só reportar mapeamento ausente quando
+    o evento é disparado no contexto do curso ou de um módulo (`context_module`); num evento de
+    bloco, sistema ou usuário o restore de logs nunca o vê, e o achado é falso positivo. Num `mod_*`
+    é achado real: sem mapeamento, o log restaurado guarda os IDs do curso de origem.
+    *(Caso de referência: `block_playerhud` 2026-12-19, cinco eventos de contexto de bloco
+    reportados; um teste com backup e restore de logs nos três branches mostrou que nenhum log de
+    bloco chega ao curso restaurado, enquanto o `course_viewed` de controle chega.)*
 - **L2-PRIV-1** — Coluna nova em tabela já declarada em `add_database_table()` precisa de
   decisão explícita: entrar no array de campos ou ganhar comentário dizendo por que não
   carrega dado pessoal. `finding_type: compliance`, categoria `privacy_api`.
