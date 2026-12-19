@@ -488,6 +488,14 @@ do que separa um A de um A+.
   `groups_*`, `role_assign()`, File API). A API dispara eventos, limpa caches e aplica as
   regras que a escrita direta pula. `code_quality`/`core_api_misuse`, `low`.
   *(Casos de referência: `local_sentinel`, `tool_activitydates`.)*
+  - **Não reportar** a escrita direta só no texto (`intro`/`content`) da tabela de instância de outro
+    módulo quando o código explica por que a faz e repete o que importa de uma edição: o core não tem API
+    para mudar só esse campo (`update_moduleinfo()` exige o formulário inteiro e refaz notas, conclusão e
+    calendário; `<mod>_update_instance()` com dados parciais apaga campos de módulos de terceiros), e o
+    plugin reconstrói o cache do curso, atualiza os eventos do calendário e dispara
+    `course_module_updated`. Sem essas três etapas ou sem o comentário, o achado vale. *(Caso de
+    referência: `block_playerhud`, shortcodes de drop, decisão de 15/10/2026, reportado de novo em
+    19/12/2026.)*
 - **L4-API-2** — Leitura direta de `{logstore_standard_log}` em código de produção. O admin
   pode desativar o log padrão ou usar outro leitor; o relatório fica vazio sem aviso. Usar
   `get_log_manager()->get_readers('\core\log\sql_reader')` e `get_events_select()`.
