@@ -716,6 +716,13 @@ do que separa um A de um A+.
 - **L4-BP-1** — Configuração resolvida com consultas ao banco em todo carregamento de página
   quando poderia ir para o MUC (`db/caches.php`) ou para o `customdata` do modinfo.
   `best_practice`/`performance`, `low`. *(Casos de referência: `local_h5pthemer`.)*
+  **Calibração do tamanho:** é `low` só quando o valor é configuração estática (não muda por ação
+  do usuário), ou a consulta varre sem índice, ou roda mais de uma vez por requisição. Uma única
+  consulta indexada de existência por usuário (`record_exists` por `userid`) sobre dado que muda
+  por ações do próprio plugin, com o motivo de não haver cache já escrito num comentário no
+  código, é no máximo `info`: a consulta custa menos que a invalidação de um MUC, e uma
+  invalidação esquecida esconde ou mostra o recurso para a pessoa errada. *(Caso de
+  referência: `local_virtuallab` `primary_extend`, 2026-12-22.)*
 - **L4-BP-2** — Proteção que o plugin delega a uma dependência (sesskey, capability, escape)
   sem conferir no próprio ponto de entrada. `best_practice`/`core_api_misuse`, `low`.
   *(Casos de referência: `mod_kahoodle`.)*
