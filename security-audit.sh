@@ -15,8 +15,8 @@
 #
 #   <tipo/nome>          : ex. filter/playerhud, blocks/playerhud (aceita o prefixo html/public/).
 #   --provider P         : provedor de IA: claude (padrão) ou gemini (via CLI agy).
-#   --model M            : modelo primário (padrão claude-opus-5-5 no Claude; gemini-4-neon-high no Gemini).
-#   --fallback-model M   : usado se o primário falhar (padrão claude-opus-5-5 / gemini-4-carbon-high).
+#   --model M            : modelo primário (padrão claude-opus-5-6 no Claude; gemini-4-neon-high no Gemini).
+#   --fallback-model M   : usado se o primário falhar (padrão claude-opus-5-6 / gemini-4-carbon-high).
 #   --phpstan-level N    : nível do PHPStan 0..9 (padrão 6). Alto de propósito: a triagem
 #                          por IA é o que torna nível alto utilizável em Moodle.
 #   --no-phpstan         : pula a fase A (PHPStan + triagem) inteiramente.

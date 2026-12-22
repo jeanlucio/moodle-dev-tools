@@ -25,7 +25,7 @@ CLAUDE_TIMEOUT = 900
 PROVIDERS = ('claude', 'gemini')
 PROVIDER_LABELS = {'claude': 'Claude', 'gemini': 'Gemini'}
 DEFAULT_MODELS = {
-    'claude': ('claude-opus-5-5', 'claude-opus-5-5'),
+    'claude': ('claude-opus-5-6', 'claude-opus-5-6'),
     'gemini': ('gemini-4-neon-high', 'gemini-4-carbon-high'),
 }
 
