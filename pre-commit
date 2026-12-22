@@ -744,6 +744,7 @@ for PID in "${PIDS[@]}"; do
 done
 
 AI_BLOCKED=0
+AI_APPROVED=0
 for i in "${!RESULT_FILES[@]}"; do
     RESPONSE=$(cat "${RESULT_FILES[$i]}")
 
@@ -768,6 +769,7 @@ for i in "${!RESULT_FILES[@]}"; do
         AI_BLOCKED=1
     elif [ "$FIRST" = "APROVADO" ]; then
         echo "[${PROVIDERS[$i]}] OK"
+        AI_APPROVED=$((AI_APPROVED + 1))
     else
         # Primeira linha não é APROVADO nem BLOQUEADO: o modelo se perdeu na
         # tarefa ou devolveu lixo. Trata como falha do provider (exibida e
@@ -785,5 +787,11 @@ if [ $AI_BLOCKED -ne 0 ]; then
     exit 1
 fi
 
-echo "IA: OK"
+# Um provider que falha não bloqueia o commit, mas "IA: OK" só vale se alguém de fato revisou o diff.
+if [ $AI_APPROVED -eq 0 ]; then
+    echo "IA: NÃO REVISADO — nenhum provider aprovou o diff (todos falharam ou responderam fora do formato)."
+    exit 0
+fi
+
+echo "IA: OK (${AI_APPROVED} de ${#PROVIDERS[@]} providers aprovaram)"
 exit 0
