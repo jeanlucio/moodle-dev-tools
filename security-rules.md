@@ -561,6 +561,17 @@ do que separa um A de um A+.
   relatório, tarefa), não só ao primeiro. *(Casos de referência: `logstore_xapi`,
   `local_profilefield_autofill`, `local_resourcestats` 2026-12-03 — a rodada de 02/12 aplicou a
   regra aos badges e não ao export do curso.)*
+  **Estime o tamanho antes de reportar.** O defeito é um conjunto que pode chegar ao
+  `memory_limit`, não toda chamada sem paginação. Calcule o pior caso realista (linhas × largura
+  da linha) e reporte como `low` só se (a) o conjunto cresce com dados que o plugin não controla
+  (logs, usuários do site, arquivos, todos os cursos), ou (b) a linha é larga (`u.*`, texto longo,
+  conteúdo de arquivo), ou (c) o pior caso passa de cerca de 25% do `memory_limit` ou de uns 30 mil
+  parâmetros num `IN`. Se o conjunto é limitado por entidades que o próprio plugin cria e limita
+  (turmas, labs, atividades de um curso) e as linhas são enxutas, reporte no máximo `info`
+  (`L4-INFO-1`) com a conta feita. Referência de medida: 50 mil linhas de inscrição com seis campos
+  de nome e curso ocupam cerca de 45 MB em PHP, 10 mil ocupam cerca de 10 MB.
+  *(Caso de calibração: `local_virtuallab` 2026-12-22 — export de uma turma de até alguns milhares
+  de inscrições, medido, sem risco real.)*
 - **L4-ROB-7** — Capability concedida em `db/access.php` a um papel que o usuário recebe **ao
   se matricular** num curso (`editingteacher`, `teacher`, `student`) mas verificada só contra
   `context_system::instance()` (ou contexto de usuário). O papel de curso não tem efeito ali:
