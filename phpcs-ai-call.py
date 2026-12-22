@@ -2,6 +2,7 @@
 # AI API caller for the pre-commit hook.
 # Usage: python3 phpcs-ai-call.py <provider> <key> [url] [model] < prompt.txt
 #        python3 phpcs-ai-call.py claudecli <model> [fallback_model] < prompt.txt
+#        python3 phpcs-ai-call.py geminicli <model> [fallback_model] < prompt.txt
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 # Some providers (e.g. Groq) return 403 for urllib's default
 # "Python-urllib/x.y" User-Agent, treating it as bot traffic.
@@ -196,6 +198,118 @@ def call_claude_cli(primary_model, fallback_model, prompt):
     )
 
 
+_AGY_NO_TOOLS_SETTINGS = json.dumps({
+    'agentMode': '',
+    'toolPermission': 'request-review',
+    'permissions': {
+        'deny': [
+            'read_file(*)', 'command(*)', 'write_file(*)',
+            'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)',
+        ],
+    },
+}, separators=(',', ':'))
+
+_AGY_NO_TOOLS_NOTE = (
+    'RESTRIÇÃO DE FERRAMENTAS: NÃO chame nenhuma ferramenta. Responda diretamente '
+    'usando apenas o diff e o contexto fornecidos abaixo.'
+)
+
+
+def _find_agy_binary():
+    found = shutil.which('agy')
+    if found:
+        return found
+    fallback = Path.home() / '.gemini' / 'bin' / 'agy'
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        return str(fallback)
+    return None
+
+
+def _parse_agy_result(stdout):
+    envelope = None
+    for line in (stdout or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get('event') == 'result' and isinstance(event.get('result'), dict):
+            envelope = event['result']
+    return envelope
+
+
+def _run_gemini_cli(model, prompt):
+    """Run one headless Antigravity CLI (`agy`) query against the logged-in subscription."""
+    agy_bin = _find_agy_binary()
+    if not agy_bin:
+        raise RuntimeError('binário "agy" não encontrado no PATH nem em ~/.gemini/bin/agy')
+
+    # Strip vars that would make the CLI bill against a pay-per-token API key
+    # or cloud project instead of the logged-in Antigravity/Gemini subscription.
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in (
+            'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI',
+            'GOOGLE_CLOUD_PROJECT', 'ANTHROPIC_API_KEY',
+        )
+    }
+
+    full_prompt = f'{_AGY_NO_TOOLS_NOTE}\n\n---\n\n{prompt}'
+    payload = json.dumps({'event': 'user', 'message': {'content': full_prompt}}, ensure_ascii=False) + '\n'
+    cmd = [
+        agy_bin,
+        '--model', model,
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--print-timeout', f'{CLAUDE_CLI_TIMEOUT}s',
+        '--settings', _AGY_NO_TOOLS_SETTINGS,
+    ]
+    result = subprocess.run(
+        cmd, input=payload, capture_output=True, text=True,
+        timeout=CLAUDE_CLI_TIMEOUT, env=env,
+    )
+    envelope = _parse_agy_result(result.stdout)
+    if result.returncode != 0:
+        err = str((envelope or {}).get('error') or '').strip()
+        if not err:
+            err = (result.stderr or result.stdout or '').strip().split('\n')[0]
+        raise RuntimeError(err or f'exit {result.returncode}')
+    if not isinstance(envelope, dict):
+        raise RuntimeError('resposta do CLI agy sem evento result')
+    if envelope.get('status') != 'SUCCESS':
+        raise RuntimeError(str(envelope.get('error') or envelope.get('status') or 'erro')[:200])
+    output = (envelope.get('response') or '').strip()
+    if not output:
+        raise RuntimeError('resposta vazia')
+    return output
+
+
+def call_gemini_cli(primary_model, fallback_model, prompt):
+    """Try primary_model first; fall back to fallback_model only if that call fails."""
+    try:
+        return _run_gemini_cli(primary_model, prompt)
+    except subprocess.TimeoutExpired:
+        primary_error = f'timeout ({CLAUDE_CLI_TIMEOUT}s)'
+    except RuntimeError as e:
+        primary_error = str(e)
+
+    if not fallback_model or fallback_model == primary_model:
+        raise RuntimeError(f'{primary_model}: {primary_error}')
+
+    try:
+        return _run_gemini_cli(fallback_model, prompt)
+    except subprocess.TimeoutExpired:
+        fallback_error = f'timeout ({CLAUDE_CLI_TIMEOUT}s)'
+    except RuntimeError as e:
+        fallback_error = str(e)
+
+    raise RuntimeError(
+        f'{primary_model}: {primary_error}; {fallback_model}: {fallback_error}'
+    )
+
+
 def main():
     if len(sys.argv) < 3:
         print('uso: phpcs-ai-call.py <provider> <key> [url] [model]', file=sys.stderr)
@@ -218,6 +332,10 @@ def main():
             primary_model = sys.argv[2]
             fallback_model = sys.argv[3] if len(sys.argv) > 3 else ''
             print(call_claude_cli(primary_model, fallback_model, prompt))
+        elif provider == 'geminicli':
+            primary_model = sys.argv[2]
+            fallback_model = sys.argv[3] if len(sys.argv) > 3 else ''
+            print(call_gemini_cli(primary_model, fallback_model, prompt))
         else:
             print(f'provider desconhecido: {provider}', file=sys.stderr)
             sys.exit(1)

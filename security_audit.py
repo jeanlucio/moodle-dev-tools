@@ -44,8 +44,9 @@ import audit_scope
 from audit_static_checks import run_static_checks
 from audit_url_probe import check_url_validators
 from claude_cli import (
-    Clock, ProgressWriter, Uncached, cache_path, cached, call_claude, extract_json,
-    fmt_duration, hash_key, quota, run_parallel, usage,
+    Clock, DEFAULT_MODELS, PROVIDERS, PROVIDER_LABELS, ProgressWriter, Uncached, cache_path,
+    cached, call_claude, extract_json, find_cli_binary, fmt_duration, hash_key, quota,
+    run_parallel, set_provider, usage,
 )
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -1361,6 +1362,10 @@ def render_report(ctx):
         add(f'- Versão do plugin: {version.get("release")} (`{version.get("version", "?")}`)')
     if version.get('requires'):
         add(f'- Requer Moodle: `{version["requires"]}`')
+    if ctx.get('provider'):
+        label = PROVIDER_LABELS.get(ctx['provider'], ctx['provider'])
+        model_info = f' (`{ctx["model"]}`)' if ctx.get('model') else ''
+        add(f'- IA: {label}{model_info}')
     add(f'- Data da auditoria: {date.today().isoformat()}')
     add('')
     if narrative.get('methodology'):
@@ -1651,10 +1656,13 @@ def append_usage_history(franken, stem, run_usage):
 
 
 def main():
+    global CACHE_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('plugin_dir')
-    parser.add_argument('--model', default='claude-opus-5-5')
-    parser.add_argument('--fallback-model', default='claude-opus-5-5')
+    parser.add_argument('--provider', choices=PROVIDERS, default='claude',
+                        help='provedor de IA: claude (padrão, CLI claude) ou gemini (CLI agy)')
+    parser.add_argument('--model', default=None)
+    parser.add_argument('--fallback-model', default=None)
     parser.add_argument('--phpstan-level', type=int, default=6)
     parser.add_argument('--no-phpstan', action='store_true',
                         help='pula a fase A (PHPStan + triagem) inteiramente')
@@ -1691,13 +1699,23 @@ def main():
                              'a análise (para iterar o modelo do relatório sem gastar cota)')
     args = parser.parse_args()
 
+    default_model, default_fallback = DEFAULT_MODELS[args.provider]
+    if args.model is None:
+        args.model = default_model
+    if args.fallback_model is None:
+        args.fallback_model = default_fallback
+    set_provider(args.provider)
+    if args.provider == 'gemini':
+        CACHE_DIR = Path.home() / '.moodle-security-audit-cache-gemini'
+
     plugin_dir = Path(args.plugin_dir).resolve()
     if not plugin_dir.is_dir():
         print(f'erro: {plugin_dir} não existe', file=sys.stderr)
         return 1
 
-    if shutil.which('claude') is None:
-        print('erro: binário "claude" não encontrado no PATH', file=sys.stderr)
+    if find_cli_binary(args.provider) is None:
+        bin_name = 'agy' if args.provider == 'gemini' else 'claude'
+        print(f'erro: binário "{bin_name}" não encontrado no PATH', file=sys.stderr)
         return 1
 
     rules = RULES_FILE.read_text(encoding='utf-8') if RULES_FILE.is_file() else ''
@@ -1804,7 +1822,8 @@ def main():
         inventory['ignored_lines'] = sum(e['lines'] for e in ignored_files)
 
     print(f'Auditando {franken} — {inventory["files_scanned"]} arquivos, '
-          f'{inventory["lines_scanned"]} linhas')
+          f'{inventory["lines_scanned"]} linhas '
+          f'({PROVIDER_LABELS[args.provider]}: {args.model})')
     if scope_note:
         print(f'  {scope_note}')
     if ignored_files:
@@ -1928,6 +1947,7 @@ def main():
         'libs': libs, 'grade': grade, 'grade_reason': grade_reason,
         'security_grade': security_grade, 'scope_note': scope_note,
         'focus': args.focus, 'out_of_focus': out_of_focus,
+        'provider': args.provider, 'model': args.model,
     }
     # A scan that skipped batches or left candidates unverified has not examined the plugin:
     # grading it would turn "the quota ran out" into "no findings".
@@ -1958,7 +1978,8 @@ def main():
     stem = f'{franken}-{date.today().isoformat()}-{time.strftime("%H%M%S")}'
     report_path = report_dir / f'{stem}.md'
     report_path.write_text(render_report(ctx), encoding='utf-8')
-    ctx['usage'] = {'model': args.model, 'fallback_model': args.fallback_model,
+    ctx['usage'] = {'provider': args.provider, 'model': args.model,
+                    'fallback_model': args.fallback_model,
                     'seconds': round(clock.total()), 'phases': usage.as_dict()}
     append_usage_history(franken, stem, ctx['usage'])
     if args.json:

@@ -26,6 +26,7 @@ const token = document.querySelector('meta[name="panel-token"]').content;
 const POLL_MS = 3000;
 const ESTIMATE_DELAY_MS = 300;
 const FOCUS_LABELS = {security: 'Segurança', quality: 'Qualidade', all: 'Segurança e qualidade'};
+const PROVIDER_LABELS = {claude: 'Claude', gemini: 'Gemini'};
 const STATUS_LABELS = {
     scheduled: 'programada', queued: 'na fila', running: 'rodando', done: 'concluída', failed: 'falhou',
     inconclusive: 'inconclusiva (cota)', cancelled: 'cancelada', lost: 'perdida',
@@ -244,6 +245,7 @@ const runOptions = () => {
     const focus = form.elements.focus.value;
     const options = {
         plugin: state.current.path,
+        provider: form.elements.provider.value,
         focus,
         only: [...document.querySelectorAll('#groups input:checked')].map((box) => box.value),
         since: scope === 'since' ? $('since').value : null,
@@ -433,6 +435,7 @@ const runCard = async (run) => {
         h('pre', {}, logText.slice(-LOG_TAIL_CHARS) || '(vazia)'));
     return h('div', {class: 'run'},
         h('div', {class: 'run-head'}, h('strong', {}, runTitle(run)),
+            chip(PROVIDER_LABELS[run.options.provider || 'claude'] || run.options.provider),
             chip(STATUS_LABELS[run.status] || run.status, STATUS_TONE[run.status])),
         h('div', {class: 'meta', 'data-started': run.started, 'data-finished': run.finished},
             metaText(run)),

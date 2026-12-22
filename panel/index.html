@@ -50,6 +50,13 @@
     <form id="run-form" method="dialog">
       <h2 id="run-title">Auditar</h2>
       <fieldset>
+        <legend>IA</legend>
+        <label class="choice"><input type="radio" name="provider" value="claude" checked>
+          <span><strong>Claude</strong><small>Assinatura Claude Code (<code>claude-opus-5-5</code>).</small></span></label>
+        <label class="choice"><input type="radio" name="provider" value="gemini">
+          <span><strong>Gemini</strong><small>Assinatura Antigravity via <code>agy</code> (<code>gemini-4-neon-high</code>, fallback <code>gemini-4-carbon-high</code>).</small></span></label>
+      </fieldset>
+      <fieldset>
         <legend>Foco</legend>
         <label class="choice"><input type="radio" name="focus" value="security">
           <span><strong>Segurança</strong><small>Só vulnerabilidades, com nota própria. Sem PHPStan.</small></span></label>

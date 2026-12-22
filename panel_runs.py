@@ -29,8 +29,10 @@ TOOLS_DIR = Path(__file__).resolve().parent
 PANEL_DIR = TOOLS_DIR / '.panel'
 RUNS_DIR = PANEL_DIR / 'runs'
 RUNNER = TOOLS_DIR / 'panel_runner.py'
-OPTIONS = ('plugin', 'focus', 'only', 'since', 'full', 'with_tests', 'no_verify', 'no_phpstan',
-           'phpstan_level')
+OPTIONS = ('plugin', 'provider', 'focus', 'only', 'since', 'full', 'with_tests', 'no_verify',
+           'no_phpstan', 'phpstan_level')
+PROVIDERS = ('claude', 'gemini')
+DEFAULT_PROVIDER = 'claude'
 FLAGS = ('full', 'with_tests', 'no_verify', 'no_phpstan')
 FLAG_ARGS = {'full': '--full', 'with_tests': '--with-tests', 'no_verify': '--no-verify',
              'no_phpstan': '--no-phpstan'}
@@ -67,6 +69,10 @@ def validate(payload, public=None):
         raise ValidationError('plugin desconhecido')
     directory = panel_data.plugin_dir(plugin, public)
 
+    provider = payload.get('provider', DEFAULT_PROVIDER)
+    if provider not in PROVIDERS:
+        raise ValidationError('provedor inválido')
+
     focus = payload.get('focus', 'all')
     if focus not in audit_focus.FOCI:
         raise ValidationError('foco inválido')
@@ -97,8 +103,8 @@ def validate(payload, public=None):
     if isinstance(level, bool) or not isinstance(level, int) or level not in PHPSTAN_LEVELS:
         raise ValidationError('nível do PHPStan deve ser um inteiro de 0 a 9')
 
-    return {'plugin': plugin['path'], 'component': plugin['component'], 'focus': focus,
-            'only': list(only), 'since': since, 'phpstan_level': level, **flags}
+    return {'plugin': plugin['path'], 'component': plugin['component'], 'provider': provider,
+            'focus': focus, 'only': list(only), 'since': since, 'phpstan_level': level, **flags}
 
 
 def parse_run_at(value, now=None):
@@ -117,6 +123,8 @@ def build_argv(options):
     """The argument list of an audit for validated options (no shell, no free text)."""
     # --json keeps the report's data next to it, so it can be re-rendered later without a new audit.
     argv = [audit_command(), options['plugin'], '--focus', options['focus'], '--json']
+    if options.get('provider', DEFAULT_PROVIDER) != DEFAULT_PROVIDER:
+        argv += ['--provider', options['provider']]
     if options['only']:
         argv += ['--only', *options['only']]
     if options['since']:
@@ -266,10 +274,16 @@ def reconcile(run, runs_dir=None, now=None):
 
 def _runner_env(run):
     """The environment of the runner: the current one, with the PATH of the scheduling session
-    only when the current PATH cannot find `claude` (a run started by cron)."""
+    only when the current PATH cannot find the needed CLI (a run started by cron)."""
     env = dict(os.environ)
-    if shutil.which('claude') is None and run.get('path'):
-        env['PATH'] = run['path']
+    provider = (run.get('options') or {}).get('provider', DEFAULT_PROVIDER)
+    binary = 'agy' if provider == 'gemini' else 'claude'
+    if shutil.which(binary) is None:
+        if run.get('path'):
+            env['PATH'] = run['path']
+        elif provider == 'gemini':
+            gemini_bin = str(Path.home() / '.gemini' / 'bin')
+            env['PATH'] = f'{gemini_bin}:{env.get("PATH", "")}' if env.get('PATH') else gemini_bin
     return env
 
 

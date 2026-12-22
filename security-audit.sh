@@ -14,8 +14,9 @@
 #   moodle-security-audit <tipo/nome> [opções]
 #
 #   <tipo/nome>          : ex. filter/playerhud, blocks/playerhud (aceita o prefixo html/public/).
-#   --model M            : modelo primário (padrão claude-opus-5-5).
-#   --fallback-model M   : usado se o primário falhar (padrão claude-opus-5-5).
+#   --provider P         : provedor de IA: claude (padrão) ou gemini (via CLI agy).
+#   --model M            : modelo primário (padrão claude-opus-5-5 no Claude; gemini-4-neon-high no Gemini).
+#   --fallback-model M   : usado se o primário falhar (padrão claude-opus-5-5 / gemini-4-carbon-high).
 #   --phpstan-level N    : nível do PHPStan 0..9 (padrão 6). Alto de propósito: a triagem
 #                          por IA é o que torna nível alto utilizável em Moodle.
 #   --no-phpstan         : pula a fase A (PHPStan + triagem) inteiramente.
@@ -59,10 +60,14 @@ fi
 MOODLE="${MDT_MOODLE_PUBLIC:-/home/ubuntu/meu-moodle/html/public}"
 
 PLUGIN=""
+PROVIDER="claude"
 PASSTHRU=()
 while [ $# -gt 0 ]; do
     case "$1" in
- --model|--fallback-model|--phpstan-level|--batch-lines|--jobs|--from-json|--since|--focus)
+        --provider)
+            PROVIDER="${2:?--provider exige um valor}"
+            PASSTHRU+=("$1" "$PROVIDER"); shift 2 ;;
+        --model|--fallback-model|--phpstan-level|--batch-lines|--jobs|--from-json|--since|--focus)
             PASSTHRU+=("$1" "${2:?$1 exige um valor}"); shift 2 ;;
         --only)
             # Group names or paths, up to the next option. The plugin goes BEFORE --only.
@@ -90,7 +95,12 @@ if [ ! -d "$PLUGIN_ABS" ]; then
     exit 1
 fi
 
-if ! command -v claude >/dev/null 2>&1; then
+if [ "$PROVIDER" = "gemini" ]; then
+    if ! command -v agy >/dev/null 2>&1 && [ ! -x "$HOME/.gemini/bin/agy" ]; then
+        echo "erro: binário 'agy' não encontrado no PATH nem em ~/.gemini/bin/agy" >&2
+        exit 1
+    fi
+elif ! command -v claude >/dev/null 2>&1; then
     echo "erro: binário 'claude' não encontrado no PATH" >&2
     echo "  instale com: npm install -g @anthropic-ai/claude-code" >&2
     exit 1

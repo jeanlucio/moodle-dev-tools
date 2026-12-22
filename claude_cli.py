@@ -13,12 +13,49 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 # Headless CLI calls include Node/model startup overhead on top of the actual generation.
 CLAUDE_TIMEOUT = 900
+
+PROVIDERS = ('claude', 'gemini')
+PROVIDER_LABELS = {'claude': 'Claude', 'gemini': 'Gemini'}
+DEFAULT_MODELS = {
+    'claude': ('claude-opus-5-5', 'claude-opus-5-5'),
+    'gemini': ('gemini-4-neon-high', 'gemini-4-carbon-high'),
+}
+
+_active_provider = 'claude'
+
+
+def set_provider(provider):
+    """Select the active CLI provider ('claude' or 'gemini') for subsequent calls."""
+    global _active_provider
+    if provider not in PROVIDERS:
+        raise ValueError(f'provedor desconhecido: {provider!r}')
+    _active_provider = provider
+
+
+def get_provider():
+    return _active_provider
+
+
+def find_cli_binary(provider=None):
+    """Absolute path to the CLI binary for `provider`, or None if not installed."""
+    target = provider or _active_provider
+    if target == 'gemini':
+        found = shutil.which('agy')
+        if found:
+            return found
+        fallback = Path.home() / '.gemini' / 'bin' / 'agy'
+        if fallback.is_file() and os.access(fallback, os.X_OK):
+            return str(fallback)
+        return None
+    return shutil.which('claude')
 
 
 def fmt_duration(seconds):
@@ -83,25 +120,36 @@ class UsageMeter:
         with self._lock:
             self._bucket()['cache_hits'] += 1
 
-    def record(self, envelope, failed=False):
+    def record(self, envelope, failed=False, model=None):
         """Adds one CLI result envelope; `envelope` may be None when stdout was not JSON."""
         with self._lock:
             bucket = self._bucket()
             bucket['failed' if failed else 'calls'] += 1
             if not isinstance(envelope, dict):
                 return
-            bucket['api_seconds'] += (envelope.get('duration_api_ms') or 0) / 1000
-            # modelUsage rather than the top-level usage/total_cost_usd: one call can touch
-            # more than one model (the CLI runs small side requests on Haiku), and knowing
-            # which model actually served the phase is the point of the comparison.
-            for name, model in (envelope.get('modelUsage') or {}).items():
-                cost = model.get('costUSD') or 0
-                bucket['cost_usd'] += cost
-                bucket['input_tokens'] += (model.get('inputTokens') or 0) + \
-                    (model.get('cacheCreationInputTokens') or 0)
-                bucket['cache_read_tokens'] += model.get('cacheReadInputTokens') or 0
-                bucket['output_tokens'] += model.get('outputTokens') or 0
-                bucket['models'][name] = bucket['models'].get(name, 0) + cost
+            if 'modelUsage' in envelope:
+                bucket['api_seconds'] += (envelope.get('duration_api_ms') or 0) / 1000
+                # modelUsage rather than the top-level usage/total_cost_usd: one call can touch
+                # more than one model (the CLI runs small side requests on Haiku), and knowing
+                # which model actually served the phase is the point of the comparison.
+                for name, info in (envelope.get('modelUsage') or {}).items():
+                    cost = info.get('costUSD') or 0
+                    bucket['cost_usd'] += cost
+                    bucket['input_tokens'] += (info.get('inputTokens') or 0) + \
+                        (info.get('cacheCreationInputTokens') or 0)
+                    bucket['cache_read_tokens'] += info.get('cacheReadInputTokens') or 0
+                    bucket['output_tokens'] += info.get('outputTokens') or 0
+                    bucket['models'][name] = bucket['models'].get(name, 0) + cost
+            elif 'usage' in envelope:
+                # Antigravity CLI (`agy`) result envelope.
+                bucket['api_seconds'] += envelope.get('duration_seconds') or 0
+                info = envelope.get('usage') or {}
+                bucket['input_tokens'] += info.get('input_tokens') or 0
+                bucket['cache_read_tokens'] += info.get('cache_read_tokens') or 0
+                bucket['output_tokens'] += (info.get('output_tokens') or 0) + \
+                    (info.get('thinking_tokens') or 0)
+                if model:
+                    bucket['models'].setdefault(model, 0)
 
     def as_dict(self):
         with self._lock:
@@ -211,7 +259,10 @@ def _subscription_env():
     """Environment for the CLI child, with anything that would bill per token removed."""
     return {
         k: v for k, v in os.environ.items()
-        if k not in ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX')
+        if k not in (
+            'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+            'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT',
+        )
     }
 
 
@@ -270,11 +321,129 @@ def _run_claude(prompt, cwd, model, system_prompt, allow_tools):
     return text
 
 
+def _parse_agy_result(stdout):
+    """Extract the terminal `result` payload from `agy --output-format stream-json` output."""
+    envelope = None
+    for line in (stdout or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get('event') == 'result' and isinstance(event.get('result'), dict):
+            envelope = event['result']
+    return envelope
+
+
+_AGY_DENY_WRITE_AND_EXEC = [
+    'command(*)',
+    'write_file(*)',
+    'read_url(*)',
+    'execute_url(*)',
+    'download_url(*)',
+    'mcp(*)',
+]
+
+_AGY_READ_ONLY_NOTE = (
+    'RESTRIÇÃO DE FERRAMENTAS (modo somente leitura): NÃO chame `run_command`, ferramentas de '
+    'escrita/edição, rede ou navegador — elas estão bloqueadas. Para inspecionar arquivos do '
+    'plugin ou do core do Moodle, use apenas ferramentas de leitura (`read_file`, `grep_search`, '
+    '`find_by_name`, `list_dir`).'
+)
+
+_AGY_NO_TOOLS_NOTE = (
+    'RESTRIÇÃO DE FERRAMENTAS: NÃO chame nenhuma ferramenta. Responda diretamente usando apenas '
+    'os dados já fornecidos no prompt.'
+)
+
+
+def _run_agy(prompt, cwd, model, system_prompt, allow_tools):
+    """One headless Antigravity CLI (`agy`) call via stream-json stdin/stdout.
+
+    Using stream-json avoids command-line argument length limits (10k-line batches).
+    `--settings` overrides any personal `agentMode` and puts every non-read action into
+    `permissions.deny` (never Ask): in headless mode an Ask action aborts the whole turn
+    with an empty response, whereas a Deny rule returns a normal tool error so the model
+    recovers and still outputs its JSON answer. `read_file(*)` is allowed when
+    `allow_tools=True` so the auditor can also inspect Moodle core files outside the plugin.
+    """
+    agy_bin = find_cli_binary('gemini')
+    if not agy_bin:
+        raise RuntimeError('binário "agy" não encontrado')
+
+    if allow_tools:
+        permissions = {
+            'allow': ['read_file(*)'],
+            'deny': list(_AGY_DENY_WRITE_AND_EXEC),
+        }
+        tool_note = _AGY_READ_ONLY_NOTE
+    else:
+        permissions = {
+            'deny': ['read_file(*)', *_AGY_DENY_WRITE_AND_EXEC],
+        }
+        tool_note = _AGY_NO_TOOLS_NOTE
+
+    settings = {
+        'agentMode': '',
+        'toolPermission': 'request-review',
+        'permissions': permissions,
+    }
+    cmd = [
+        agy_bin,
+        '--model', model,
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--print-timeout', f'{CLAUDE_TIMEOUT}s',
+        '--settings', json.dumps(settings, separators=(',', ':')),
+    ]
+    parts = [p for p in (system_prompt, tool_note, prompt) if p]
+    full_prompt = '\n\n---\n\n'.join(parts)
+    payload = json.dumps({'event': 'user', 'message': {'content': full_prompt}}, ensure_ascii=False) + '\n'
+
+    result = subprocess.run(
+        cmd, input=payload, capture_output=True, text=True,
+        timeout=CLAUDE_TIMEOUT, cwd=str(cwd), env=_subscription_env(),
+    )
+    envelope = _parse_agy_result(result.stdout)
+    if result.returncode != 0:
+        err = str((envelope or {}).get('error') or '').strip()
+        usage.record(envelope, failed=True, model=model)
+        if not err:
+            err = (result.stderr or result.stdout or '').strip().split('\n')[0]
+        raise RuntimeError(err or f'exit {result.returncode}')
+
+    if not isinstance(envelope, dict):
+        usage.record(None, failed=True, model=model)
+        raise RuntimeError('resposta do CLI agy sem evento result')
+
+    failed = envelope.get('status') != 'SUCCESS'
+    usage.record(envelope, failed=failed, model=model)
+    if failed:
+        err = str(envelope.get('error') or envelope.get('status') or 'erro')[:200]
+        raise RuntimeError(err)
+    text = envelope.get('response')
+    if not text or not str(text).strip():
+        raise RuntimeError('resposta vazia')
+    return text
+
+
+def _run_cli(prompt, cwd, model, system_prompt, allow_tools, provider=None):
+    target = provider or _active_provider
+    if target == 'gemini':
+        return _run_agy(prompt, cwd, model, system_prompt, allow_tools)
+    return _run_claude(prompt, cwd, model, system_prompt, allow_tools)
+
+
 # What the CLI says when the subscription is out of room, as opposed to a network blip or a
 # malformed reply: the monthly spend cap, the session window, or a model that needs credits.
 # "rate limit" is left out on purpose — it clears within a minute, so it must not end a run.
 QUOTA_PATTERN = re.compile(
-    r'spend limit|session limit|usage limit|usage credits|hit your', re.IGNORECASE)
+    r'spend limit|session limit|usage limit|usage credits|hit your'
+    r'|quota exhausted|out of quota|model quota|quota exceeded',
+    re.IGNORECASE,
+)
 
 
 class QuotaExhausted(RuntimeError):
@@ -317,7 +486,8 @@ def is_quota_error(exc):
     return bool(QUOTA_PATTERN.search(str(exc)))
 
 
-def call_claude(prompt, cwd, model, fallback_model, system_prompt='', allow_tools=True):
+def call_claude(prompt, cwd, model, fallback_model, system_prompt='', allow_tools=True,
+                provider=None):
     """Run a call on `model`, falling back to `fallback_model` on ANY failure.
 
     The CLI's own --fallback-model only covers "overloaded or not available"; exhausted
@@ -329,7 +499,7 @@ def call_claude(prompt, cwd, model, fallback_model, system_prompt='', allow_tool
     if quota.exhausted:
         raise QuotaExhausted(quota.reason)
     try:
-        return _run_claude(prompt, cwd, model, system_prompt, allow_tools)
+        return _run_cli(prompt, cwd, model, system_prompt, allow_tools, provider=provider)
     except Exception as first:
         if not fallback_model or fallback_model == model:
             message = f'{model}: {first}'
@@ -338,7 +508,8 @@ def call_claude(prompt, cwd, model, fallback_model, system_prompt='', allow_tool
                 raise QuotaExhausted(message)
             raise RuntimeError(message)
         try:
-            return _run_claude(prompt, cwd, fallback_model, system_prompt, allow_tools)
+            return _run_cli(prompt, cwd, fallback_model, system_prompt, allow_tools,
+                            provider=provider)
         except Exception as second:
             message = f'{model}: {first}; {fallback_model}: {second}'
             if is_quota_error(first) and is_quota_error(second):

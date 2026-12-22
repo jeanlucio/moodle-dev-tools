@@ -4,8 +4,8 @@
 # determinísticos) e revisão IA paralela em PHP, JS, Mustache, CSS e XML. Cada gate só roda se houver
 # arquivo staged do seu tipo.
 # A revisão IA combina providers via API (Gemini/Groq/OpenAI-compatible, chave em
-# ~/.phpcs-ai.env) com o Claude CLI local (roda contra a assinatura Claude Code, não
-# API paga) quando o binário "claude" está no PATH.
+# ~/.phpcs-ai.env) com o Claude CLI local (assinatura Claude Code) e o Gemini/Antigravity CLI
+# local (`agy`, assinatura Gemini/Antigravity), nunca API paga por token.
 
 # Pasta real deste repo, resolvida pelo caminho do próprio script (o hook é um symlink em
 # ~/.githooks). Não pode ser fixa em ~/moodle-dev-tools: no ambiente de aula o clone fica em
@@ -572,7 +572,17 @@ if [ "${SKIP_CLAUDE_CLI}" != "1" ] && command -v claude >/dev/null 2>&1; then
     CLAUDE_CLI_AVAILABLE=1
 fi
 
-# Verifica se pelo menos um provider está configurado (chave de API ou Claude CLI)
+# Gemini CLI via Antigravity (`agy`, opcional) — roda contra a assinatura Gemini/Antigravity
+# (não API paga). Usa Neon High por padrão com fallback para Carbon High. Requer o binário
+# "agy" (no PATH ou em ~/.gemini/bin/agy) e sessão logada. SKIP_GEMINI_CLI=1 desativa.
+GEMINI_CLI_MODEL="${GEMINI_CLI_MODEL:-gemini-4-neon-high}"
+GEMINI_CLI_FALLBACK_MODEL="${GEMINI_CLI_FALLBACK_MODEL:-gemini-4-carbon-high}"
+GEMINI_CLI_AVAILABLE=0
+if [ "${SKIP_GEMINI_CLI}" != "1" ] && (command -v agy >/dev/null 2>&1 || [ -x "$HOME/.gemini/bin/agy" ]); then
+    GEMINI_CLI_AVAILABLE=1
+fi
+
+# Verifica se pelo menos um provider está configurado (chave de API, Claude CLI ou Gemini CLI)
 HAS_KEY=0
 [ -n "$GEMINI_KEY" ] && HAS_KEY=1
 [ -n "$GROQ_KEY" ]   && HAS_KEY=1
@@ -581,6 +591,7 @@ for i in "" 2 3 4 5; do
     [ -n "${!KEY_VAR}" ] && HAS_KEY=1
 done
 [ $CLAUDE_CLI_AVAILABLE -eq 1 ] && HAS_KEY=1
+[ $GEMINI_CLI_AVAILABLE -eq 1 ] && HAS_KEY=1
 [ $HAS_KEY -eq 0 ] && exit 0
 
 # Só arquivos de docs/ staged (nada fora dele) → nada pra IA revisar.
@@ -697,7 +708,9 @@ start_provider() {
     RESULT_FILES+=("$result")
     STDERR_FILES+=("$stderr_file")
     PROVIDERS+=("$provider")
-    python3 "$HOME/.moodle-dev-tools/phpcs-ai-call.py" "$@" < "$PROMPT_FILE" > "$result" 2>"$stderr_file" &
+    AI_CALLER="$MDT_DIR/phpcs-ai-call.py"
+    [ -f "$AI_CALLER" ] || AI_CALLER="$HOME/.moodle-dev-tools/phpcs-ai-call.py"
+    python3 "$AI_CALLER" "$@" < "$PROMPT_FILE" > "$result" 2>"$stderr_file" &
     PIDS+=($!)
 }
 
@@ -719,6 +732,11 @@ done
 if [ $CLAUDE_CLI_AVAILABLE -eq 1 ]; then
     start_provider "Claude CLI / ${CLAUDE_CLI_MODEL} (assinatura)" \
         "claudecli" "$CLAUDE_CLI_MODEL" "$CLAUDE_CLI_FALLBACK_MODEL"
+fi
+
+if [ $GEMINI_CLI_AVAILABLE -eq 1 ]; then
+    start_provider "Gemini CLI / ${GEMINI_CLI_MODEL} (assinatura)" \
+        "geminicli" "$GEMINI_CLI_MODEL" "$GEMINI_CLI_FALLBACK_MODEL"
 fi
 
 for PID in "${PIDS[@]}"; do
