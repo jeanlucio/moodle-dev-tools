@@ -91,7 +91,8 @@ GITIGNORE_COMMENT = '# AI assistant session/workspace directories, not part of t
 #     parameter, "core does the same" needs the same data, reframe instead of refuting); teacher
 #     discount no longer caps at low when the server is the victim; L3-EXPORT-1, L2-DEL-3,
 #     L4-BP-7, L4-BP-8, L4-ROB-6 widened. Gaps found comparing local_resourcestats with MDL Shield.
-PROMPT_VERSION = '10'
+# v11: L4-API-8 no longer flags course libraries that section_info already loaded.
+PROMPT_VERSION = '11'
 
 CLAUDE_TIMEOUT = 900
 
