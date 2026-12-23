@@ -522,6 +522,12 @@ do que separa um A de um A+.
   `completionlib.php`, `grade/constants.php`) usada sem o `require_once` correspondente, em
   código que roda em páginas que não carregam essa biblioteca. Fatal intermitente, depende
   da página. `code_quality`/`robustness`, `low`. *(Casos de referência: `mod_kahoodle`.)*
+  **Não é achado:** funções de `course/lib.php` e `course/format/lib.php` (`get_section_name()`,
+  `course_get_format()`) chamadas quando o código já tem um `section_info` ou já passou por
+  `get_fast_modinfo()`. O construtor de `section_info` faz o `require_once` de `course/lib.php`,
+  que carrega `course/format/lib.php`, mesmo com o cache `coursemodinfo` quente e no curso da
+  página inicial (`SITEID`), onde `$PAGE->set_course()` não o carrega. Verificado em execução
+  no 4.5, 5.1 e 5.3. A dispensa vale só para essas duas bibliotecas.
 
 **Robustez e regra de negócio**
 
